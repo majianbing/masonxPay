@@ -30,7 +30,6 @@ Hosted on Vercel + Render + Neon free tier. The first request may take around 30
 - High-throughput core: 64 logical payment shards, ShardingSphere-JDBC, Kafka outbox/workers, Redis hot path, and payment read projections.
 - Observability: Prometheus metrics, Grafana dashboards, Kafka JMX metrics, alert rules, and request tracing.
 - Benchmarks: k6 scenarios for create, confirm, refund, idempotency replay, get, and list flows.
-- Documentation assistant: a bootstrap, budget-gated RAG experience backed by approved docs, citation/refusal handling, a gateway facade, Qdrant, and a separate Python AI coprocessor (`ai-service/`). Retrieval currently uses lexical matching and deterministic token-hash vectors rather than a semantic embedding model; retrieval-quality work, framework evaluation, feedback controls, and production security hardening remain in progress.
 
 ## Repository Layout
 
@@ -42,7 +41,6 @@ backend/
   virtual-account-service/ Double-entry ledger, VA accounts, VCC issuer
   rail-service/            ISO 8583 / ISO 20022 rail client and reconciliation API
   rail-simulator/          Two-sided network simulator (card-network + bank-rail)
-ai-service/     Optional Python AI coprocessor for RAG, model orchestration, embeddings, and evals
 dashboard/      Next.js merchant dashboard and hosted checkout
 sdk/server/     TypeScript server SDK
 sdk/browser/    TypeScript browser checkout SDK
@@ -51,8 +49,6 @@ bench/          k6 benchmark scenarios and results
 cloud-deploy/   AWS deployment references
 docs/           Architecture, engineering guidance, planning, and archive
 ```
-
-`ai-service/` is intentionally top-level rather than a `backend/` Maven module. The Java backend remains the payment-domain authority; the AI service owns only AI-specific concerns such as document chunks, embeddings, prompt/model adapters, redacted model-call audit, and evaluation runs.
 
 ## Recommended Local Run
 
@@ -63,7 +59,7 @@ cp .env.docker.example .env
 docker compose up --build
 ```
 
-The default command starts only the core stack — Postgres, `gateway-service`, and the dashboard. Everything else (rail, virtual account, Kafka/Redis, observability, AI) is opt-in behind a Compose profile:
+The default command starts only the core stack — Postgres, `gateway-service`, and the dashboard. Everything else (rail, virtual account, Kafka/Redis, observability) is opt-in behind a Compose profile:
 
 | Service | URL | Profile |
 |---------|-----|---------|
@@ -73,11 +69,10 @@ The default command starts only the core stack — Postgres, `gateway-service`, 
 | Rail simulator (HTTP) | http://localhost:9099 | `rail` |
 | Rail simulator (ISO8583 TCP) | localhost:9091 | `rail` |
 | Virtual account service | http://localhost:8086 | `virtual-account` |
-| AI service | http://localhost:8090 | `ai` |
 | Prometheus | http://localhost:9090 | `infra` |
 | Grafana | http://localhost:3001 | `infra` |
 
-`--profile infra` brings up everything at once (Redis, Kafka, rail, virtual account, and observability); the narrower `rail`, `virtual-account`, and `ai` profiles bring up only that track plus its own dependencies. Example:
+`--profile infra` brings up everything at once (Redis, Kafka, rail, virtual account, and observability); the narrower `rail` and `virtual-account` profiles bring up only that track plus its own dependencies. Example:
 
 ```bash
 docker compose --profile virtual-account up --build   # gateway + dashboard + VA ledger + Kafka
@@ -151,7 +146,6 @@ Benchmark outputs are written to `bench/results/`. See [bench/README.md](bench/R
 - [High-throughput payment core plan](docs/planning/high-throughput-payment-core-plan.md)
 - [Payment orchestration, routing, retry, and instrument plan](docs/planning/payment-orchestration-routing-retry-plan.md)
 - [Multi-rail ISO 8583 / ISO 20022 plan](docs/planning/multi-rail-iso8583-iso20022-plan.md)
-- [RAG support assistant plan](docs/planning/rag-assistant-plan.md)
 - [Payment operations agent plan](docs/planning/payment-operations-agent-plan.md)
 - [Development guide](docs/engineering/development-guide.md)
 - [Connector development](docs/engineering/connector-development.md)

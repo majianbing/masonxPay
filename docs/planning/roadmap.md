@@ -163,31 +163,15 @@ See [subscription and recurring billing plan](subscription-recurring-billing-pla
 
 ---
 
-## Phase RAG — Documentation Support Assistant
+## Phase RAG — Documentation Support Assistant (retired)
 
-MasonXPay has delivered a bootstrap RAG support assistant as its first low-risk AI product surface. It answers product, integration, SDK, dashboard, routing, subscription, rail, and ledger questions from approved documentation and help content. It is read-only, citation-backed, and separate from the planned payment operations agent. Framework evaluation and production hardening remain in progress.
-
-The current bootstrap does not use a semantic embedding model: the JSON backend is lexical, while Qdrant stores deterministic token-hash vectors. The existing golden suite validates governance behavior and required citations, not retrieval ranking quality. See the [RAG support assistant plan](rag-assistant-plan.md) for limitations, detailed status, acceptance criteria, and implementation history.
-
-Core safety rule: the RAG assistant does not read operational payment data or mutate configuration. It retrieves only allowlisted docs/help chunks and returns answers with citations. It must refuse unsupported questions and sensitive-data requests instead of inventing behavior.
-
-| # | Item | Status |
-|---|---|---|
-| RAG0 | **Safety and scope model** | [x] |
-| RAG1 | **Vector database foundation** | [x] |
-| RAG2 | **Bootstrap ingestion and indexing** | [x] |
-| RAG3 | **Answer API** | [x] |
-| RAG4 | **Dashboard assistant UI and feedback** | [~] |
-| RAG5 | **Framework bakeoff** | [~] |
-| RAG6 | **Governance evals and auditability** | [x] |
-| RAG7 | **Production hardening** | [~] |
-| RAG8 | **Semantic retrieval quality** | [ ] |
+A bootstrap docs-only RAG assistant (Python `ai-service/`, Qdrant, gateway facade, dashboard page) was delivered and later removed. It was generic, its retrieval was lexical rather than semantic, and it added a second language and runtime without advancing the payment platform. The code remains in git history. The AI0 authority model and the Phase AI operations agent are unaffected.
 
 ---
 
 ## Phase AI — Assisted Payment Operations Control Plane
 
-MasonXPay should eventually add an AI-assisted payment operations agent, but this phase is lower priority than the deterministic orchestration engine and the read-only RAG assistant. The operations agent should analyze, explain, and draft policy changes after routing, retry, telemetry, and instrument boundaries are mature.
+MasonXPay should eventually add an AI-assisted payment operations agent, but this phase is lower priority than the deterministic orchestration engine. The operations agent should analyze, explain, and draft policy changes after routing, retry, telemetry, and instrument boundaries are mature.
 
 See [payment operations agent plan](payment-operations-agent-plan.md).
 

@@ -1,8 +1,8 @@
 # MasonXPay Payment Operations Agent Plan
 
-Stable architecture shared by all AI capabilities lives in [AI capabilities](../architecture/ai-capabilities.md). Keep this file focused on the payment operations agent, phase status, open decisions, and implementation notes. The documentation-focused RAG assistant is tracked separately in [RAG assistant plan](rag-assistant-plan.md).
+Stable architecture shared by all AI capabilities lives in [AI capabilities](../architecture/ai-capabilities.md). Keep this file focused on the payment operations agent, phase status, open decisions, and implementation notes.
 
-MasonXPay should evolve beyond a payment gateway demo into a payment operations platform with an AI-assisted operations agent. This agent investigates telemetry, explains incidents, and drafts payment-operations configuration proposals. It is not the product-support RAG assistant, and it is not in the payment execution path.
+MasonXPay should evolve beyond a payment gateway demo into a payment operations platform with an AI-assisted operations agent. This agent investigates telemetry, explains incidents, and drafts payment-operations configuration proposals. It is not in the payment execution path.
 
 ## Safety Boundary
 
@@ -25,14 +25,9 @@ AI may not:
 
 A deterministic validator and a human approval step remain between AI output and production routing changes. The runtime routing engine executes explicit, versioned configuration only.
 
-## Relationship To The RAG Assistant
+## Service Placement
 
-The operations agent and RAG assistant may share model-provider configuration, deployment modes, prompt/version audit, eval tooling, and AI service infrastructure. They must not share data authority.
-
-- The RAG assistant is read-only and answers from approved docs/help chunks.
-- The operations agent uses redacted telemetry, incident summaries, and current routing-policy metadata.
-- The Java gateway remains responsible for identity, tenant scope, mode scope, RBAC, approval state, route-policy persistence, and every payment-domain invariant.
-- The Python AI service, if used, is a top-level `ai-service/` coprocessor rather than a `backend/` Maven module. It must not own payment, connector, routing, ledger, approval, tenant, or credential state.
+The operations agent lives in `gateway-service` and calls model providers directly behind the `AiModelProvider` interface. There is no separate AI service. The Java gateway remains responsible for identity, tenant scope, mode scope, RBAC, approval state, route-policy persistence, and every payment-domain invariant.
 
 ## Data Security and Privacy Policy
 
@@ -179,7 +174,7 @@ Delivered as the canonical [AI capabilities](../architecture/ai-capabilities.md)
 - `AiSensitiveDataCategory`: data that must never reach a model, vector index, or AI audit record.
 - `AiAuthorityPolicy`: stateless guard. `requireAdvisory` throws a client-safe 403 `ai_authority_violation` for forbidden actions; `mayCallModel` never widens authority by deployment mode; `mayApplyChange` requires both validator pass and human approval.
 
-Later phases (AI3b redactor, AI4 validator, AI5 approval, AI6 execution) must call into this policy rather than restate it. Nothing is wired into a runtime path yet; the RAG assistant keeps its own enabled flag until AI3 introduces a shared deployment-mode setting.
+Later phases (AI3b redactor, AI4 validator, AI5 approval, AI6 execution) must call into this policy rather than restate it. Nothing is wired into a runtime path yet; AI3 introduces the deployment-mode setting.
 
 ### AI1: Traffic Simulator and Incident Seeds
 

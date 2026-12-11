@@ -3,7 +3,7 @@ package com.masonx.paygateway.ai.policy;
 /**
  * Data classes that must never reach a model provider, a vector index, or an AI
  * audit record, in any deployment mode. Redaction is enforced in code before the
- * Java-to-AI-service boundary; this catalog is what redactors and tests assert against.
+ * gateway-to-model boundary; this catalog is what redactors and tests assert against.
  */
 public enum AiSensitiveDataCategory {
     PAN,

@@ -10,5 +10,6 @@ public enum AuditAction {
     MEMBER_REVOKED,
     API_KEY_CREATED,
     API_KEY_REVOKED,
+    // Retired with the docs assistant; kept so existing audit rows still deserialize.
     ASSISTANT_QUESTION_ASKED
 }

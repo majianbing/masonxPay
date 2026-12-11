@@ -14,7 +14,6 @@ This directory separates durable architecture, engineering guidance, active plan
 - [Flutterwave sandbox guide](engineering/flutterwave-sandbox.md): TEST connector setup, preview flow, callback behavior, and test cards.
 - [Paystack sandbox guide](engineering/paystack-sandbox.md): TEST connector setup, preview flow, webhook behavior, and test cards.
 - [Testing strategy](engineering/testing-strategy.md): expected coverage layers and test placement.
-- [RAG assistant operations](engineering/rag-operations.md): Qdrant runtime, indexing freshness, backup/retention, and security guidance.
 - [Roadmap](planning/roadmap.md): product phases, current status, and future tracks.
 
 ## Folders
@@ -34,7 +33,6 @@ This directory separates durable architecture, engineering guidance, active plan
 - [Prepaid card program platform plan](planning/prepaid-card-program-platform-plan.md)
 - [Reusable fee engine plan](planning/reusable-fee-engine-plan.md)
 - [Paystack and Flutterwave provider plan](planning/paystack-flutterwave-provider-plan.md)
-- [RAG support assistant plan](planning/rag-assistant-plan.md)
 - [Payment operations agent plan](planning/payment-operations-agent-plan.md)
 
 ## Root Docs

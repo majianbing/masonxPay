@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import {
   LayoutDashboard, CreditCard, RotateCcw, GitBranch, UserRound,
-  Key, Webhook, FileText, Users, Settings, ChevronRight, Plug, Link2, Zap, ShieldCheck, TimerReset, CalendarClock, Receipt, CircleDollarSign, BarChart2, AlertTriangle, ClipboardList, Bot,
+  Key, Webhook, FileText, Users, Settings, ChevronRight, Plug, Link2, Zap, ShieldCheck, TimerReset, CalendarClock, Receipt, CircleDollarSign, BarChart2, AlertTriangle, ClipboardList,
   Landmark, WalletCards, ListChecks,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -52,7 +52,6 @@ const nav = [
     label: 'Operations', icon: ClipboardList,
     children: [
       { href: '/scheduled-retries', label: 'Retries', icon: TimerReset },
-      { href: '/assistant', label: 'Assistant', icon: Bot },
     ],
   },
   {
@@ -89,7 +88,7 @@ export default function Sidebar() {
     Billing: pathname.startsWith('/customers') || pathname.startsWith('/subscriptions') || pathname.startsWith('/invoices'),
     Issuing: pathname.startsWith('/issuing'),
     Treasury: pathname.startsWith('/virtual-account'),
-    Operations: pathname.startsWith('/scheduled-retries') || pathname.startsWith('/assistant'),
+    Operations: pathname.startsWith('/scheduled-retries'),
     Platform: pathname.startsWith('/connectors') || pathname.startsWith('/routing'),
     Developers: pathname.startsWith('/developers'),
     Settings: pathname.startsWith('/settings') || pathname.startsWith('/team'),
