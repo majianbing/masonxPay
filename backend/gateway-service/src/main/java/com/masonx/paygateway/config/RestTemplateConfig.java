@@ -23,15 +23,6 @@ public class RestTemplateConfig {
     }
 
     @Bean
-    public RestTemplate aiAssistantRestTemplate(RestTemplateBuilder builder, AiAssistantProperties properties) {
-        return builder
-                .connectTimeout(Duration.ofMillis(properties.connectTimeoutMs()))
-                .readTimeout(Duration.ofMillis(properties.readTimeoutMs()))
-                .errorHandler(new NoOpResponseErrorHandler())
-                .build();
-    }
-
-    @Bean
     public RestTemplate virtualAccountRestTemplate(RestTemplateBuilder builder) {
         return builder
                 .connectTimeout(Duration.ofSeconds(2))

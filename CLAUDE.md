@@ -13,7 +13,6 @@ MasonXPay is a Java/Spring Boot and Next.js payment operations platform. It supp
 - `docs/planning/roadmap.md`: product phases and future tracks.
 - `docs/planning/high-throughput-payment-core-plan.md`: sharding, Kafka, Redis, projections, and preview design.
 - `docs/planning/payment-orchestration-routing-retry-plan.md`: Phase O orchestration tracker for instruments, routing, retry, and capability-aware simulation.
-- `docs/planning/rag-assistant-plan.md`: RAG support assistant plan.
 - `docs/planning/payment-operations-agent-plan.md`: payment operations agent plan.
 - `docs/planning/multi-rail-iso8583-iso20022-plan.md`: Phase MR — ISO8583 card rail, ISO 20022 bank rail, VCC product, ledger integration milestone tracker.
 - `docs/planning/reusable-fee-engine-plan.md`: reusable PPC9/gateway fee engine boundary, rule model, snapshots, and FE roadmap.
@@ -32,7 +31,6 @@ MasonXPay is a Java/Spring Boot and Next.js payment operations platform. It supp
   - `virtual-account-service/`: double-entry ledger, VA accounts, balance management, prepaid card program platform (card programs, issuer partners/adapters, cardholders, card lifecycle, controls, clearing/settlement reconciliation), Kafka settlement consumer (`com.masonx.virtualaccount`).
   - `rail-service/`: ISO 8583 card rail and ISO 20022 bank rail client — canonical payment model, Netty/jPOS adapters, rail router, settlement event publisher, reconciliation API (`com.masonx.rail`).
   - `rail-simulator/`: two-sided network simulator — card-network-sim (Netty TCP, port 9091) and bank-rail-sim (HTTP, port 9090).
-- `ai-service/`: optional top-level Python AI coprocessor for RAG, model orchestration, embeddings, and evals. It is not a Maven module and must not own payment, connector, routing, ledger, approval, tenant, or credential state.
 - `dashboard/`: Next.js merchant portal and admin surfaces.
 - `sdk/browser/`: browser checkout UI and provider SDK integration.
 - `sdk/server/`: server SDK.
@@ -48,8 +46,7 @@ MasonXPay is a Java/Spring Boot and Next.js payment operations platform. It supp
 - Search/read views: Postgres projection tables now; OpenSearch remains an optional future adapter if search outgrows Postgres, not state authority.
 - Runtime routing: deterministic rules and service logic.
 - Advanced orchestration: Phase O adds payment instruments, account capability checks, route policies, route simulation, and outcome-aware retry/fallback. `docs/planning/payment-orchestration-routing-retry-plan.md` is the durable status tracker.
-- AI capabilities: advisory only, and they must stay that way. The RAG assistant has a bootstrap docs-only implementation that answers from approved docs/help content and does not read operational payment data. The payment operations agent has its safety and authority model (AI0) in code under `com.masonx.paygateway.ai.policy`; the workflow itself is still planned. It investigates and proposes, validators and humans approve, and deterministic workers execute.
-- AI service placement: `ai-service/` is a top-level Python service, not part of `backend/`. The Java gateway remains the policy gate for identity, tenant scope, TEST/LIVE mode scope, RBAC, approval state, and payment-domain mutation.
+- AI capabilities: advisory only, and they must stay that way. There is no separate AI service; the earlier docs-only RAG assistant was removed. The payment operations agent has its safety and authority model (AI0) in code under `com.masonx.paygateway.ai.policy`; the workflow itself is still planned. It investigates and proposes, validators and humans approve, and deterministic workers execute.
 
 ## Current Track
 
@@ -95,7 +92,6 @@ See `docs/planning/prepaid-card-program-platform-plan.md` and `docs/planning/reu
 Next likely work:
 
 - Phase PPC remainder: PPC9 reusable fee-engine foundation has FE1-FE2 complete (stateless module, Aviator expression matching, fixed/percentage calculation, rounding, validation); next is prepaid schedule persistence and assessment snapshots. Also finish PPC7 EXTERNAL reconciliation and PPC8 ops actions; PPC0 naming cleanup. Create-card idempotency/atomicity and issuer lifecycle partial-failure reconciliation are now covered in the prepaid-card service foundation.
-- Phase RAG: docs-backed support assistant — bootstrap delivered. RAG0-RAG3 and RAG6 are complete: allowlisted sources, audience filtering, refusals, Qdrant ingestion with stable chunk/point IDs, gateway facade with budgets and audit, and a governance eval suite. Retrieval is lexical/token-hash, not semantic. Remaining: RAG4 feedback controls, RAG5 framework comparison, RAG7 production hardening (vector DB auth/TLS, alerting, runbooks), and RAG8 semantic retrieval quality (embedding baseline, recall@k/MRR/nDCG, chunking, hybrid/rerank, groundedness). See `docs/planning/rag-assistant-plan.md`.
 - Phase AI: model-agnostic payment operations agent — AI0 authority model done; next are telemetry-to-incident detection, investigation workflow, policy change proposals, human approval, deterministic execution. See `docs/planning/payment-operations-agent-plan.md`.
 - Phase 15 (deferred): platform maturity — rate limiting, platform admin UI, API versioning strategy. Lower priority.
 - Phase O: O6 optional portable-card support only when cross-PSP portability becomes a real requirement.
@@ -154,7 +150,6 @@ Keep tests modular:
 - Keep the backend as a clean modular monolith; cross-module calls go through services/interfaces or outbox events, not direct shortcuts into another module's internals.
 - Every merchant-facing list API that can grow beyond 50 items must use Spring Data `Pageable` with `@PageableDefault(size=20)` and return `Page<T>`. Frontend list components must bind a `page` state to the query key and render prev/next controls. Unbounded `List<T>` responses are only acceptable for small, bounded sets (e.g. items on a single record).
 - Keep route fallback credential-safe: provider-scoped payment tokens can only be reused on the original provider account. Cross-route fallback requires a portable instrument, future vault/network token support, or explicit customer re-authorization.
-- The RAG assistant must remain read-only and retrieve only approved documentation/help sources. Its vector database must not contain production logs, raw database rows, provider payloads, webhook bodies, secrets, credentials, card data, customer PII, or payment/ledger records.
 - Keep external AI model calls outside the sensitive data boundary; use redacted, aggregated evidence only, and support a no-external-AI mode.
 - Keep browser payment UI centralized in `sdk/browser/src/index.ts`.
 - Use `docs/engineering/development-guide.md` as the engineering index; use the focused engineering docs for connector, SDK, MFA, testing, and database rules.
