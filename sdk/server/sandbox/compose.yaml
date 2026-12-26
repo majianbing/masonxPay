@@ -1,0 +1,56 @@
+# Disposable TEST stack. No host ports, bind mounts, external network or provider configuration.
+networks:
+  default:
+    internal: true
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sandbox
+      POSTGRES_USER: sandbox
+      POSTGRES_PASSWORD: ${MX_TEST_DB_PASSWORD:?}
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sandbox", "-d", "sandbox"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  gateway:
+    build: ../../../backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_NAME: sandbox
+      DB_USERNAME: sandbox
+      DB_PASSWORD: ${MX_TEST_DB_PASSWORD:?}
+      JWT_SECRET: ${MX_TEST_JWT:?}
+      ENCRYPTION_KEY: ${MX_TEST_ENCRYPTION:?}
+      INTERNAL_AUTH_TOKEN: ${MX_TEST_INTERNAL:?}
+      PROVIDER_SIMULATOR_ENABLED: "true"
+      PROVIDER_SIMULATOR_BASE_LATENCY_MS: "0"
+      PROVIDER_SIMULATOR_JITTER_MS: "0"
+      PROVIDER_SIMULATOR_FAILURE_RATE: "0"
+      PROVIDER_SIMULATOR_TIMEOUT_RATE: "0"
+      RAIL_ENABLED: "false"
+      WEBHOOK_OUTBOX_POLLER_ENABLED: "true"
+      KAFKA_OUTBOX_ENABLED: "false"
+      KAFKA_WEBHOOK_CONSUMER_ENABLED: "false"
+      REDIS_HOT_PATH_ENABLED: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8080"]
+      interval: 2s
+      timeout: 3s
+      retries: 70
+
+  probe:
+    build:
+      context: ..
+      dockerfile: sandbox/Dockerfile
+    command: ["sleep", "infinity"]
+    tmpfs:
+      - /tmp

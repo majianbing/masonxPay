@@ -11,11 +11,15 @@ export type PaymentIntentStatus =
   | 'FAILED';
 
 export interface PaymentIntent {
+  /** Gateway UUID. Match verified payment-intent callbacks against this field. */
   id: string;
+  /** Merchant-facing reference (pi_...). */
   externalId?: string;
   merchantId: string;
   mode: 'TEST' | 'LIVE';
+  /** Integer minor units, for example 425 for USD 4.25. */
   amount: number;
+  /** Uppercase for paymentIntents.create. Payment links may retain lowercase codes. */
   currency: string;
   status: PaymentIntentStatus;
   captureMethod: 'AUTOMATIC' | 'MANUAL';
@@ -46,7 +50,7 @@ export interface CreatePaymentIntentParams {
   amount: number;
   currency: string;
   captureMethod?: 'automatic' | 'manual';
-  idempotencyKey?: string;
+  idempotencyKey: string;
   metadata?: Record<string, string>;
   successUrl?: string;
   cancelUrl?: string;
@@ -62,6 +66,7 @@ export interface ConfirmPaymentIntentParams {
 
 export interface WebhookEndpoint {
   id: string;
+  externalId?: string;
   merchantId: string;
   url: string;
   description?: string;
@@ -177,8 +182,11 @@ export interface Page<T> {
   number: number;
 }
 
-// ─── Webhook Event ────────────────────────────────────────────────────────────
+export type PaymentIntentWebhook = Pick<PaymentIntent,
+  'id' | 'merchantId' | 'mode' | 'amount' | 'currency' | 'captureMethod' | 'status'
+>;
 
+/** Stored event metadata. HTTP webhooks carry the resource payload alone. */
 export interface GatewayEvent<T = unknown> {
   id: string;
   merchantId: string;

@@ -5,13 +5,29 @@ Official Node.js / TypeScript SDK for the MasonXPay Gateway API.
 **Server-side only** — requires your `sk_xxx` secret key. Never use this in a browser.
 For browser-side card collection, see [`@gateway/browser`](../browser/README.md).
 
-## Installation
+## Local installation
+
+For a fast import and unit-test loop outside this checkout, use Node.js 22+ and npm. Run these commands from the repository root. They install a local tarball in a new temporary consumer directory and leave your application dependencies untouched.
 
 ```bash
-npm install @gateway/server
+(
+  set -eu
+  packed=$(./masonxpay sdk pack --json)
+  tarball=$(node -p 'JSON.parse(process.argv[1]).tarball' "$packed")
+  consumer=$(mktemp -d)
+  cd "$consumer"
+  printf '%s\n' '{"private":true}' > package.json
+  npm install --offline --cache "$consumer/.npm" --ignore-scripts --no-audit --no-fund --no-save "$tarball"
+  node --input-type=module -e "import { GatewayNode } from '@gateway/server'; console.log(typeof GatewayNode)"
+  echo "$consumer"
+)
 ```
 
+The smoke check prints `function` and the consumer directory. It uses a writable npm cache in that directory. Copy your trusted app there to run its local tests. For an existing project, run `./masonxpay sdk pack --json` from the checkout and install the reported tarball in the project. The pack command builds the current source in temporary storage. When the SDK's development dependencies are missing it runs a locked npm install there, which may need network access. No npm publication, registry lookup for `@gateway/server` or Docker service is required.
+
 ## Quick start
+
+To try an end-to-end checkout from this repository with Docker, run `./masonxpay verify paid-report --app sdk/server/examples/paid-export.mjs --json` from the repository root. The [example](examples/paid-export.mjs) uses the public SDK and disposable TEST credentials. See the [app adapter guide](sandbox/README.md#bring-your-own-app) for the interface.
 
 ```typescript
 import { GatewayNode } from '@gateway/server';
@@ -31,7 +47,7 @@ const gateway = new GatewayNode('sk_test_YOUR_SECRET_KEY', {
 ```typescript
 const intent = await gateway.paymentIntents.create({
   amount: 4200,        // in cents
-  currency: 'usd',
+  currency: 'USD',
   idempotencyKey: 'order-abc-123',        // prevents duplicate charges on retry
   metadata: { orderId: 'order-abc-123' },
   successUrl: 'https://yourshop.com/thank-you',
@@ -43,7 +59,7 @@ const intent = await gateway.paymentIntents.create({
 
 ### ID compatibility
 
-Current responses include both `id` and `externalId` for upgraded gateway resources. `id` is the legacy internal UUID kept for compatibility. Prefer `externalId ?? id` for merchant-facing URLs, logs, support references, and follow-up calls. UUID route parameters still work during the compatibility window.
+Store `intent.id` (the UUID) with the merchant, mode and order for signed webhook matching. Use `intent.externalId ?? intent.id` for merchant-facing URLs and follow-up API calls. The public `pi_…` reference and the UUID identify the same payment.
 
 ### Confirm — with a raw provider token
 
@@ -133,14 +149,16 @@ await gateway.apiKeys.revoke(pair.secretKey.id);
 ## Webhook Endpoints
 
 ```typescript
-const endpoint = await gateway.webhookEndpoints.create({
+// This merchant management endpoint requires a portal session with WEBHOOK permission.
+const portal = new GatewayNode(merchantAccessToken, { merchantId, baseUrl });
+const endpoint = await portal.webhookEndpoints.create({
   url: 'https://yourshop.com/webhooks/gateway',
-  subscribedEvents: ['payment_intent.succeeded', 'payment_intent.failed'],
+  subscribedEvents: ['payment_intent.succeeded'],
 });
 // Store endpoint.signingSecret — you will need it to verify incoming requests
 const endpointId = endpoint.externalId ?? endpoint.id;
 
-await gateway.webhookEndpoints.update(endpointId, {
+await portal.webhookEndpoints.update(endpointId, {
   subscribedEvents: [
     'payment_intent.succeeded',
     'payment_intent.failed',
@@ -148,46 +166,73 @@ await gateway.webhookEndpoints.update(endpointId, {
   ],
 });
 
-await gateway.webhookEndpoints.rotateSecret(endpointId);
-await gateway.webhookEndpoints.delete(endpointId);
+await portal.webhookEndpoints.rotateSecret(endpointId);
+await portal.webhookEndpoints.delete(endpointId);
 ```
 
 ---
 
 ## Webhook Verification
 
-Always verify the signature on every incoming webhook before processing it.
+Payment-intent endpoints receive the signed **payment intent** as the body. Use the endpoint's signing secret, keep the raw bytes and register the raw middleware before any JSON parser. This example assumes an endpoint subscribed only to `payment_intent.succeeded`.
+
+For a USD 4.25 order, `verifyPaymentIntent` returns the following fields after signature verification. The sample identifiers are synthetic.
+
+```json
+{
+  "id": "e187a408-2673-4139-8076-57470446ea9f",
+  "merchantId": "3567c91d-8254-466e-ba07-6056329077b6",
+  "mode": "TEST",
+  "amount": 425,
+  "currency": "USD",
+  "captureMethod": "AUTOMATIC",
+  "status": "SUCCEEDED"
+}
+```
+
+`payment.id` equals the UUID from `intent.id`. The typed verifier omits `externalId`. Amounts use integer minor units. For `paymentIntents.create`, a request with `usd` yields `USD` on the intent and callback. Payment links can retain lowercase currency codes. The SDK preserves the signed value. After verification, compare currency codes in the same case and match the stored order terms within the expected merchant and mode.
 
 ```typescript
 import express from 'express';
+import type { PaymentIntentWebhook } from '@gateway/server';
 
 const app = express();
-// Must use raw body — do not parse as JSON before this middleware
-app.use('/webhooks/gateway', express.raw({ type: 'application/json' }));
+const signingSecret = process.env.GATEWAY_WEBHOOK_SECRET;
+if (!signingSecret) throw new Error('Missing webhook configuration');
 
-app.post('/webhooks/gateway', (req, res) => {
-  const signature    = req.headers['x-gateway-signature'] as string;
-  const signingSecret = process.env.GATEWAY_WEBHOOK_SECRET!;
+app.post('/webhooks/gateway', express.raw({ type: 'application/json' }), async (req, res) => {
+  let payment: PaymentIntentWebhook;
+  try {
+    payment = gateway.webhooks.verifyPaymentIntent(
+      req.body, req.get('x-gateway-signature') ?? '', signingSecret,
+    );
+  } catch {
+    return res.sendStatus(400);
+  }
 
   try {
-    const event = gateway.webhooks.verify(req.body, signature, signingSecret);
-
-    switch (event.eventType) {
-      case 'payment_intent.succeeded':
-        await fulfillOrder(event.resourceId);
-        break;
-      case 'payment_intent.failed':
-        await notifyCustomer(event.resourceId);
-        break;
+    // Look up the pre-bound order in the expected merchant and mode.
+    const order = await findOrderByPaymentId(expectedMerchantId, expectedMode, payment.id);
+    if (!order || payment.merchantId !== order.merchantId || payment.mode !== order.mode ||
+        payment.amount !== order.amount || payment.currency.toUpperCase() !== order.currency.toUpperCase() ||
+        payment.status !== 'SUCCEEDED') {
+      return res.sendStatus(422);
     }
-
-    res.json({ received: true });
-  } catch (err) {
-    // Signature mismatch — reject the request
-    res.status(400).send(`Webhook error: ${err.message}`);
+    await fulfillOrderOnce(order); // durable, idempotent per order
+    return res.sendStatus(204);
+  } catch {
+    return res.sendStatus(503);
   }
 });
 ```
+
+Supply your own scoped order lookup and fulfillment logic. The [local TEST example](sandbox/README.md) exercises signed delivery and replay.
+
+### Migrating existing handlers
+
+The gateway wire format is unchanged. The generic `webhooks.verify` still returns the parsed signed resource. Its TypeScript return type is now `unknown` because HTTP delivery omits the stored event envelope. Replace uses of `event.eventType` and `event.resourceId` for payment intents with `verifyPaymentIntent`, `payment.status` and `payment.id`. Other resource types need their own validation. A payment ID identifies a resource, not an individual delivery.
+
+Payment intent creation now requires a nonblank `idempotencyKey` in both TypeScript and JavaScript. Derive it from the original order and reuse it on retries.
 
 ---
 

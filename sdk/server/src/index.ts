@@ -34,9 +34,10 @@ export interface GatewayNodeOptions {
  * const intent = await gateway.paymentIntents.create({
  *   amount: 1000,
  *   currency: 'usd',
+ *   idempotencyKey: 'order-123',
  * });
  *
- * const event = gateway.webhooks.verify(rawBody, signatureHeader, signingSecret);
+ * const payment = gateway.webhooks.verifyPaymentIntent(rawBody, signatureHeader, signingSecret);
  * ```
  */
 export class GatewayNode {

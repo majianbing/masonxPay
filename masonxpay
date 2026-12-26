@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# == 2 && $1 == capabilities && $2 == --json ]]; then
+  echo '{"schemaVersion":1,"modes":["TEST"],"scenarios":["paid-report"],"app":{"option":"--app <file.mjs>","contract":"sdk/server/sandbox/README.md#bring-your-own-app","example":"sdk/server/examples/paid-export.mjs"},"sdk":{"command":"./masonxpay sdk pack --json","package":"@gateway/server","prerequisites":["Node.js 22+","npm"]},"prerequisites":["Docker Compose v2+","OpenSSL"],"exitCodes":{"pass":0,"fail":1,"unverified":2,"usage":64}}'
+  exit 0
+fi
+if [[ $# == 3 && $1 == sdk && $2 == pack && $3 == --json ]]; then
+  if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
+    echo '{"error":"node_and_npm_required"}'
+    exit 2
+  fi
+  exec node "$(dirname "$0")/sdk/server/sandbox/pack.mjs"
+fi
+app=''
+if [[ $# == 5 && $1 == verify && $2 == paid-report && $3 == --app && $5 == --json ]]; then
+  app=$4
+  if [[ $app != *.mjs || ! -f $app || ! -r $app || ! -s $app ]]; then
+    echo '{"error":"expected_readable_app_mjs"}'
+    exit 64
+  fi
+  [[ $app == /* ]] || app="$PWD/$app"
+elif [[ $# != 3 || $1 != verify || $2 != paid-report || $3 != --json ]]; then
+  echo '{"error":"usage","commands":["./masonxpay capabilities --json","./masonxpay sdk pack --json","./masonxpay verify paid-report [--app <file.mjs>] --json"]}'
+  exit 64
+fi
+cd "$(dirname "$0")"
+
+unverified() {
+  printf '{"schemaVersion":1,"scenario":"paid-report","mode":"TEST","outcome":"unverified","reason":"%s","canStartNewPayment":false}\n' "$1"
+  exit 2
+}
+
+docker compose version >/dev/null 2>&1 || unverified compose_unavailable
+docker info >/dev/null 2>&1 || unverified docker_unavailable
+project="mxverify-$(openssl rand -hex 10)" || unverified random_source_unavailable
+MX_TEST_DB_PASSWORD=$(openssl rand -hex 24) || unverified random_source_unavailable
+MX_TEST_JWT=$(openssl rand -hex 48) || unverified random_source_unavailable
+MX_TEST_ENCRYPTION=$(openssl rand -base64 32) || unverified random_source_unavailable
+MX_TEST_INTERNAL=$(openssl rand -hex 32) || unverified random_source_unavailable
+export MX_TEST_DB_PASSWORD MX_TEST_JWT MX_TEST_ENCRYPTION MX_TEST_INTERNAL
+compose=(docker compose --env-file /dev/null -p "$project" -f sdk/server/sandbox/compose.yaml)
+cleanup() {
+  if ! "${compose[@]}" down --volumes --rmi local --timeout 5 >/dev/null 2>&1; then
+    echo "Cleanup incomplete for Docker Compose project $project." >&2
+    return 1
+  fi
+}
+trap 'cleanup || true' EXIT
+trap 'exit 130' INT TERM
+echo "Building the disposable TEST stack ($project)..." >&2
+"${compose[@]}" build --quiet >&2 || unverified build_failed
+echo 'Starting isolated Postgres, gateway and report app...' >&2
+"${compose[@]}" up -d --wait --wait-timeout 180 >&2 || unverified startup_failed
+status=0
+if [[ -n $app ]]; then
+  result=$("${compose[@]}" exec -T probe node sandbox/verify.mjs --app < "$app") || status=$?
+else
+  result=$("${compose[@]}" exec -T probe node sandbox/verify.mjs) || status=$?
+fi
+trap - EXIT
+cleanup || unverified cleanup_failed
+case "$status:$result" in
+  0:\{*\}|1:\{*\}|2:\{*\}) printf '%s\n' "$result"; exit "$status" ;;
+  *) unverified probe_unavailable ;;
+esac

@@ -1,4 +1,4 @@
-import { HttpClient } from '../http';
+import { GatewayError, HttpClient } from '../http';
 import {
   PaymentIntent,
   CreatePaymentIntentParams,
@@ -10,7 +10,10 @@ import {
 export class PaymentIntentsResource {
   constructor(private readonly http: HttpClient) {}
 
-  create(params: CreatePaymentIntentParams): Promise<PaymentIntent> {
+  async create(params: CreatePaymentIntentParams): Promise<PaymentIntent> {
+    if (typeof params.idempotencyKey !== 'string' || !params.idempotencyKey.trim()) {
+      throw new GatewayError(400, 'A stable idempotencyKey is required');
+    }
     return this.http.post<PaymentIntent>('/api/v1/payment-intents', params, {
       idempotencyKey: params.idempotencyKey,
     });

@@ -2,6 +2,22 @@
 
 MasonXPay is a Java/Spring Boot and Next.js payment platform covering multi-provider payment orchestration, a double-entry virtual account ledger with card issuing, an ISO 8583 / ISO 20022 multi-rail track, merchant operations, and a high-throughput payment-core track.
 
+## Verify a payment locally
+
+With Docker Compose and OpenSSL, a coding agent can run a [disposable TEST sandbox](sdk/server/sandbox/README.md) from the repository root. No provider credentials or dashboard setup are needed.
+
+```bash
+./masonxpay capabilities --json
+./masonxpay verify paid-report --json
+./masonxpay verify paid-report --app sdk/server/examples/paid-export.mjs --json
+```
+
+The reference app generates a paid report, loses the response, restarts and recovers the same result. The check verifies signed delivery, webhook replay, a single simulated payment attempt and one report execution.
+
+The third command tests a separate SQLite app that sells a CSV export. The [app adapter guide](sdk/server/sandbox/README.md#bring-your-own-app) explains how to supply a trusted local Node module.
+
+For local development outside the checkout, [build and install the server SDK](sdk/server/README.md#local-installation) with `./masonxpay sdk pack --json`. A successful Docker check reports the verified price as `amountMinor` and `currency`.
+
 ## Product Inspiration
 
 The orchestration idea behind MasonXPay was shaped by studying strong market examples such as [Hyperswitch](https://hyperswitch.io) and [Yuno](https://y.uno). Seeing how these products approach payment orchestration, provider abstraction, routing, and operational visibility helped clarify the kind of platform MasonXPay should become: an independent implementation focused on multi-provider payment operations, resilient payment state, and merchant-facing control.
