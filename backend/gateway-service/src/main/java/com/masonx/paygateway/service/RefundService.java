@@ -25,13 +25,22 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
 public class RefundService {
 
     private static final Logger log = LoggerFactory.getLogger(RefundService.class);
+
+    /**
+     * How long a refund without a provider reference can still receive one. It covers the gap
+     * between the provider call and its result being stored, and the default retry schedule.
+     * Past it, an unmatched report is acknowledged so the provider does not redeliver for days.
+     */
+    private static final Duration PROVIDER_REFERENCE_WAIT = Duration.ofHours(1);
 
     private final PaymentIntentRepository paymentIntentRepository;
     private final RefundRepository refundRepository;
@@ -188,6 +197,124 @@ public class RefundService {
             }
             return response;
         });
+    }
+
+    /** A failure the provider reports for a refund it accepted earlier. */
+    public record ProviderRefundFailure(PaymentProvider provider,
+                                        String providerRefundId,
+                                        String providerPaymentId,
+                                        String failureReason) {}
+
+    /**
+     * Moves a PENDING or SUCCEEDED refund to FAILED when the provider reports that the money did
+     * not reach the customer. A repeated or late delivery changes nothing, and the refunded amount
+     * becomes refundable again only through a new refund request.
+     *
+     * The provider's test or live flag is not compared with the refund's mode. The provider refund
+     * id and payment reference already identify one refund, and a connector may hold a key of the
+     * other kind, in which case the comparison would only discard a true report.
+     *
+     * @return true when this call recorded the failure
+     * @throws IllegalStateException when the report may belong to a refund whose provider reference
+     *         is not stored yet, so the caller can ask the provider to deliver it again
+     */
+    public boolean recordProviderRefundFailure(ProviderRefundFailure failure) {
+        if (isBlank(failure.providerRefundId()) || isBlank(failure.providerPaymentId())
+                || failure.provider() == null) {
+            return false;
+        }
+
+        return Boolean.TRUE.equals(txTemplate.execute(ts -> {
+            Refund refund = null;
+            PaymentIntent intent = null;
+            for (Refund candidate : refundRepository.findByProviderRefundIdForUpdate(failure.providerRefundId())) {
+                Optional<PaymentIntent> owner = matchingIntent(candidate, failure);
+                if (owner.isEmpty()) {
+                    continue;
+                }
+                if (refund != null) {
+                    log.warn("Provider refund {} matches more than one refund; leaving all unchanged",
+                            failure.providerRefundId());
+                    return false;
+                }
+                refund = candidate;
+                intent = owner.get();
+            }
+            if (refund == null) {
+                if (awaitsProviderReference(failure)) {
+                    log.warn("Provider refund {} reported failed before its reference was stored; asking for redelivery",
+                            failure.providerRefundId());
+                    throw new IllegalStateException(
+                            "Refund failure report arrived before the refund's provider reference was stored");
+                }
+                log.info("No {} refund matches provider refund {}",
+                        failure.provider(), failure.providerRefundId());
+                return false;
+            }
+            if (refund.getStatus() == RefundStatus.FAILED) {
+                return false;
+            }
+
+            RefundStatus previousStatus = refund.getStatus();
+            refund.setStatus(RefundStatus.FAILED);
+            refund.setFailureReason(isBlank(failure.failureReason()) ? "provider_reported_failure"
+                    : failure.failureReason());
+            // Flush so the event payload carries the time of this change, not of the earlier success.
+            refund = refundRepository.saveAndFlush(refund);
+
+            auditLogService.record(refund.getMerchantId(), AuditAction.REFUND_FAILED,
+                    "REFUND", refund.getId().toString(), refund.getPaymentIntentId().toString(),
+                    Map.of("payment_intent_id", refund.getPaymentIntentId().toString(),
+                            "amount", refund.getAmount(),
+                            "currency", refund.getCurrency(),
+                            "previous_status", previousStatus.name(),
+                            "source", "provider_webhook"));
+            writeRequiredOutboxEvent(refund.getMerchantId(), "refund.failed", refund.getId(),
+                    RefundResponse.from(refund, intent.getExternalId()));
+            metrics.recordRefundFailedByProvider(failure.provider().name(), previousStatus.name());
+            log.info("Refund {} moved {} -> FAILED on provider report", refund.getId(), previousStatus);
+            return true;
+        }));
+    }
+
+    private Optional<PaymentIntent> matchingIntent(Refund candidate, ProviderRefundFailure failure) {
+        return paymentIntentRepository
+                .findByIdAndMerchantId(candidate.getPaymentIntentId(), candidate.getMerchantId())
+                .filter(intent -> intent.getResolvedProvider() == failure.provider())
+                .filter(intent -> failure.providerPaymentId().equals(intent.getProviderPaymentId()));
+    }
+
+    /**
+     * True when the payment is ours and the report could be about one of its refunds: either a
+     * recent refund that was sent to the provider and has no provider reference yet, or one whose
+     * reference was stored after the lookup above ran.
+     */
+    private boolean awaitsProviderReference(ProviderRefundFailure failure) {
+        Instant oldestStillWaiting = Instant.now().minus(PROVIDER_REFERENCE_WAIT);
+        return paymentIntentRepository.findByProviderPaymentId(failure.providerPaymentId())
+                .filter(intent -> intent.getResolvedProvider() == failure.provider())
+                .map(intent -> refundRepository.findByPaymentIntentId(intent.getId()).stream()
+                        .filter(refund -> refund.getMerchantId().equals(intent.getMerchantId()))
+                        .anyMatch(refund -> failure.providerRefundId().equals(refund.getProviderRefundId())
+                                || (refund.getStatus() == RefundStatus.PENDING
+                                && refund.getProviderRefundId() == null
+                                && refund.getCreatedAt().isAfter(oldestStillWaiting))))
+                .orElse(false);
+    }
+
+    /** FAILED is final, so a lost event could never be sent later. Roll the change back instead. */
+    private void writeRequiredOutboxEvent(UUID merchantId, String eventType, UUID resourceId,
+                                          RefundResponse payload) {
+        try {
+            String json = objectMapper.writeValueAsString(payload);
+            outboxEventRepository.save(gatewayIdService.outboxEvent(merchantId, eventType, resourceId, json));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Could not serialize " + eventType + " for refund " + resourceId, e);
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private void scheduleRefundRecovery(Refund refund) {

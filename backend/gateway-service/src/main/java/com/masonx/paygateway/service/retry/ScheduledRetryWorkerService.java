@@ -222,7 +222,9 @@ public class ScheduledRetryWorkerService {
         if (refund.getStatus() == RefundStatus.SUCCEEDED) {
             return RetryOutcome.ok();
         }
-        if (refund.getStatus() != RefundStatus.PENDING && refund.getStatus() != RefundStatus.FAILED) {
+        // A FAILED refund is never re-sent. The provider key is derived from the refund id, so a
+        // retry could replay the provider's original answer over a failure it reported later.
+        if (refund.getStatus() != RefundStatus.PENDING) {
             return RetryOutcome.terminalFailure("invalid_state", "Refund is not retryable");
         }
 
@@ -289,7 +291,7 @@ public class ScheduledRetryWorkerService {
 
         Refund refund = refundRepository.findByIdAndMerchantIdForUpdate(job.getRefundId(), job.getMerchantId())
                 .orElse(null);
-        if (refund != null && refund.getStatus() != RefundStatus.SUCCEEDED) {
+        if (refund != null && acceptsRetrySuccess(refund, outcome)) {
             refund.setStatus(RefundStatus.SUCCEEDED);
             refund.setProviderRefundId(outcome.providerRefundId());
             refund.setFailureReason(null);
@@ -297,6 +299,25 @@ public class ScheduledRetryWorkerService {
             writeOutboxEvent(refund.getMerchantId(), "refund.succeeded", refund.getId(),
                     RefundResponse.from(refund));
         }
+    }
+
+    /**
+     * A success for a refund that failed while the retry was in flight is normally the provider
+     * replaying its first answer, and is ignored. A different provider refund id means the provider
+     * created a new refund, so money moved and the success is recorded.
+     */
+    private boolean acceptsRetrySuccess(Refund refund, RetryOutcome outcome) {
+        if (refund.getStatus() == RefundStatus.PENDING) {
+            return true;
+        }
+        boolean newProviderRefund = refund.getStatus() == RefundStatus.FAILED
+                && outcome.providerRefundId() != null
+                && !outcome.providerRefundId().equals(refund.getProviderRefundId());
+        if (newProviderRefund) {
+            log.error("Provider created a new refund for refund {} after it was recorded FAILED; recording the success",
+                    refund.getId());
+        }
+        return newProviderRefund;
     }
 
     private void markOperationFailed(ScheduledRetryJob job, RetryOutcome outcome) {
@@ -316,7 +337,7 @@ public class ScheduledRetryWorkerService {
 
         Refund refund = refundRepository.findByIdAndMerchantIdForUpdate(job.getRefundId(), job.getMerchantId())
                 .orElse(null);
-        if (refund != null && refund.getStatus() != RefundStatus.SUCCEEDED) {
+        if (refund != null && refund.getStatus() == RefundStatus.PENDING) {
             refund.setStatus(RefundStatus.FAILED);
             refund.setFailureReason(outcome.message());
             refund = refundRepository.save(refund);

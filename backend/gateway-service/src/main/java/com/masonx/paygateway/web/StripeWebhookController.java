@@ -1,5 +1,6 @@
 package com.masonx.paygateway.web;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masonx.paygateway.domain.dispute.DisputeReason;
@@ -7,9 +8,11 @@ import com.masonx.paygateway.domain.dispute.DisputeStatus;
 import com.masonx.paygateway.domain.payment.PaymentIntent;
 import com.masonx.paygateway.domain.payment.PaymentIntentRepository;
 import com.masonx.paygateway.domain.payment.PaymentIntentStatus;
+import com.masonx.paygateway.domain.payment.PaymentProvider;
 import com.masonx.paygateway.domain.webhook.ProcessedWebhookEvent;
 import com.masonx.paygateway.domain.webhook.ProcessedWebhookEventRepository;
 import com.masonx.paygateway.service.DisputeService;
+import com.masonx.paygateway.service.RefundService;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Event;
 import com.stripe.net.Webhook;
@@ -22,6 +25,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Receives inbound webhook events from Stripe and reconciles payment intent status.
@@ -33,9 +37,15 @@ public class StripeWebhookController {
 
     private static final Logger log = LoggerFactory.getLogger(StripeWebhookController.class);
 
+    /** Each of these carries a refund object. charge.refund.updated is the older name Stripe still sends. */
+    private static final Set<String> REFUND_EVENT_TYPES =
+            Set.of("refund.failed", "refund.updated", "charge.refund.updated");
+    private static final Set<String> REFUND_FAILURE_STATUSES = Set.of("failed", "canceled");
+
     private final PaymentIntentRepository paymentIntentRepository;
     private final ProcessedWebhookEventRepository processedEventRepository;
     private final DisputeService disputeService;
+    private final RefundService refundService;
     private final ObjectMapper objectMapper;
 
     @Value("${app.stripe.webhook-secret:}")
@@ -44,10 +54,12 @@ public class StripeWebhookController {
     public StripeWebhookController(PaymentIntentRepository paymentIntentRepository,
                                     ProcessedWebhookEventRepository processedEventRepository,
                                     DisputeService disputeService,
+                                    RefundService refundService,
                                     ObjectMapper objectMapper) {
         this.paymentIntentRepository = paymentIntentRepository;
         this.processedEventRepository = processedEventRepository;
         this.disputeService = disputeService;
+        this.refundService = refundService;
         this.objectMapper = objectMapper;
     }
 
@@ -72,6 +84,13 @@ public class StripeWebhookController {
         } catch (SignatureVerificationException e) {
             log.warn("Stripe webhook signature verification failed: {}", e.getMessage());
             return ResponseEntity.badRequest().build();
+        }
+
+        // Refund failures skip the event-id guard below. Recording one is idempotent on the refund's
+        // own state, and an error must reach Stripe as a non-2xx so the event is delivered again.
+        if (REFUND_EVENT_TYPES.contains(event.getType())) {
+            handleRefundEvent(event);
+            return ResponseEntity.ok().build();
         }
 
         // Idempotency guard — Stripe retries on timeout; ignore events we've already processed
@@ -140,6 +159,25 @@ public class StripeWebhookController {
             }
             default -> log.debug("Unhandled Stripe event type: {}", type);
         }
+    }
+
+    private void handleRefundEvent(Event event) {
+        JsonNode refund;
+        try {
+            refund = objectMapper.readTree(event.getData().toJson()).path("object");
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Unreadable Stripe refund event " + event.getId(), e);
+        }
+        String status = refund.path("status").asText("");
+        if (!REFUND_FAILURE_STATUSES.contains(status)) {
+            return;
+        }
+        String reason = refund.path("failure_reason").asText("");
+        refundService.recordProviderRefundFailure(new RefundService.ProviderRefundFailure(
+                PaymentProvider.STRIPE,
+                refund.path("id").asText(null),
+                refund.path("payment_intent").asText(null),
+                reason.isBlank() ? status : reason));
     }
 
     private void handleDisputeEvent(String type, JsonNode dispute) {

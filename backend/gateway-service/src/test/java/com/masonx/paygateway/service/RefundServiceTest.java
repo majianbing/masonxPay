@@ -175,6 +175,39 @@ class RefundServiceTest {
         assertThat(outbox.saved).isEmpty();
     }
 
+    @Test
+    void createRefund_afterProviderReportsLateFailure_amountIsRefundableOnlyAsNewRequest() {
+        PaymentIntent intent = succeededIntent(10_000L);
+        LockingPaymentIntentRepository paymentIntents = new LockingPaymentIntentRepository(intent);
+        InMemoryRefundRepository refunds = new InMemoryRefundRepository();
+        InMemoryOutboxEventRepository outbox = new InMemoryOutboxEventRepository();
+        FakeProvider provider = new FakeProvider();
+        RefundService service = service(paymentIntents, refunds, outbox, provider);
+
+        var first = service.createRefund(
+                MERCHANT_ID, INTENT_ID, new CreateRefundRequest(7_000L, "requested_by_customer"));
+        assertThatThrownBy(() -> service.createRefund(
+                MERCHANT_ID, INTENT_ID, new CreateRefundRequest(7_000L, "requested_by_customer")))
+                .hasMessageContaining("available: 3000");
+
+        boolean recorded = service.recordProviderRefundFailure(new RefundService.ProviderRefundFailure(
+                PaymentProvider.STRIPE, first.providerRefundId(), "pi_provider", "declined"));
+
+        assertThat(recorded).isTrue();
+        assertThat(refunds.activeSum()).isZero();
+        assertThat(provider.refundCalls).isEqualTo(1);
+
+        var second = service.createRefund(
+                MERCHANT_ID, INTENT_ID, new CreateRefundRequest(7_000L, "requested_by_customer"));
+
+        assertThat(second.id()).isNotEqualTo(first.id());
+        assertThat(second.status()).isEqualTo("SUCCEEDED");
+        assertThat(provider.refundCalls).isEqualTo(2);
+        assertThat(refunds.activeSum()).isEqualTo(7_000L);
+        assertThat(outbox.saved).extracting(OutboxEvent::getEventType)
+                .containsExactly("refund.succeeded", "refund.failed", "refund.succeeded");
+    }
+
     private RefundService service(LockingPaymentIntentRepository paymentIntents,
                                   InMemoryRefundRepository refunds,
                                   FakeProvider provider) {
@@ -279,6 +312,7 @@ class RefundServiceTest {
                     locked.set(true);
                     yield Optional.of(intent);
                 }
+                case "findByIdAndMerchantId" -> Optional.of(intent);
                 default -> defaultObjectMethod(this, method, args);
             };
         }
@@ -318,7 +352,7 @@ class RefundServiceTest {
         public synchronized Object invoke(Object proxy, Method method, Object[] args) {
             return switch (method.getName()) {
                 case "sumActiveByPaymentIntentId" -> activeSum();
-                case "save" -> {
+                case "save", "saveAndFlush" -> {
                     Refund refund = (Refund) args[0];
                     if (refund.getId() == null) {
                         ReflectionTestUtils.setField(refund, "id", UUID.randomUUID());
@@ -329,6 +363,9 @@ class RefundServiceTest {
                 case "findById" -> saved.stream()
                         .filter(refund -> refund.getId().equals(args[0]))
                         .findFirst();
+                case "findByProviderRefundIdForUpdate" -> saved.stream()
+                        .filter(refund -> args[0].equals(refund.getProviderRefundId()))
+                        .toList();
                 default -> defaultObjectMethod(this, method, args);
             };
         }
