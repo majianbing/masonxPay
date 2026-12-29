@@ -2,6 +2,7 @@ package com.masonx.paygateway.kafka;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masonx.paygateway.domain.payment.RefundRepository;
 import com.masonx.paygateway.domain.projection.PaymentReadModel;
 import com.masonx.paygateway.domain.projection.PaymentReadModelRepository;
 import com.masonx.paygateway.domain.projection.ProjectionEventStatus;
@@ -30,15 +31,18 @@ public class PaymentProjectionConsumerService {
     private final ObjectMapper objectMapper;
     private final PaymentReadModelRepository readModelRepository;
     private final ProjectionProcessedEventRepository processedEventRepository;
+    private final RefundRepository refundRepository;
     private final TransactionTemplate txTemplate;
 
     public PaymentProjectionConsumerService(ObjectMapper objectMapper,
                                             PaymentReadModelRepository readModelRepository,
                                             ProjectionProcessedEventRepository processedEventRepository,
+                                            RefundRepository refundRepository,
                                             PlatformTransactionManager transactionManager) {
         this.objectMapper = objectMapper;
         this.readModelRepository = readModelRepository;
         this.processedEventRepository = processedEventRepository;
+        this.refundRepository = refundRepository;
         this.txTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -110,9 +114,9 @@ public class PaymentProjectionConsumerService {
         PaymentReadModel model = existing.get();
         model.setLastRefundId(uuid(payload, "id").orElse(envelope.resourceId()));
         model.setLastRefundStatus(text(payload, "status").orElse(eventStatus(envelope.eventType())));
-        if ("refund.succeeded".equals(envelope.eventType())) {
-            model.setRefundedAmountSucceeded(model.getRefundedAmountSucceeded() + payload.path("amount").asLong(0));
-        }
+        // Read the total from the refunds table instead of adding per event. A refund can fail
+        // after it succeeded, and a running total could not take that amount back.
+        model.setRefundedAmountSucceeded(refundRepository.sumSucceededByPaymentIntentId(paymentIntentId));
         applyEventMetadata(model, envelope);
         model.setSearchText(PaymentReadModelMapper.searchText(model));
         readModelRepository.save(model);

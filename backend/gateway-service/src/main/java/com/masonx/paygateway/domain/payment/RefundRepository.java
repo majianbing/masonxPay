@@ -25,6 +25,14 @@ public interface RefundRepository extends JpaRepository<Refund, UUID>, JpaSpecif
     @Query("SELECT r FROM Refund r WHERE r.id = :id AND r.merchantId = :merchantId")
     Optional<Refund> findByIdAndMerchantIdForUpdate(@Param("id") UUID id, @Param("merchantId") UUID merchantId);
 
+    /**
+     * Provider webhooks carry no merchant, so this lookup is unscoped. The caller must confirm
+     * provider, mode and the provider payment reference before changing any row it returns.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Refund r WHERE r.providerRefundId = :providerRefundId")
+    List<Refund> findByProviderRefundIdForUpdate(@Param("providerRefundId") String providerRefundId);
+
     /** Sum of PENDING + SUCCEEDED refunds for this intent — used to prevent over-refunding. */
     @Query("SELECT COALESCE(SUM(r.amount), 0) FROM Refund r " +
            "WHERE r.paymentIntentId = :intentId AND r.status IN " +

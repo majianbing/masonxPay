@@ -1,6 +1,7 @@
 package com.masonx.paygateway.kafka;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masonx.paygateway.domain.payment.RefundRepository;
 import com.masonx.paygateway.domain.projection.PaymentReadModel;
 import com.masonx.paygateway.domain.projection.PaymentReadModelRepository;
 import com.masonx.paygateway.domain.projection.ProjectionEventStatus;
@@ -28,16 +29,19 @@ class PaymentProjectionConsumerServiceTest {
 
     private PaymentReadModelRepository readModelRepository;
     private ProjectionProcessedEventRepository processedEventRepository;
+    private RefundRepository refundRepository;
     private PaymentProjectionConsumerService service;
 
     @BeforeEach
     void setUp() {
         readModelRepository = mock(PaymentReadModelRepository.class);
         processedEventRepository = mock(ProjectionProcessedEventRepository.class);
+        refundRepository = mock(RefundRepository.class);
         service = new PaymentProjectionConsumerService(
                 new ObjectMapper().findAndRegisterModules(),
                 readModelRepository,
                 processedEventRepository,
+                refundRepository,
                 new NoopTransactionManager());
     }
 
@@ -122,6 +126,7 @@ class PaymentProjectionConsumerServiceTest {
         when(processedEventRepository.existsById(outboxEventId)).thenReturn(false);
         when(readModelRepository.findByPaymentIntentIdAndMerchantId(paymentIntentId, merchantId))
                 .thenReturn(Optional.of(existing));
+        when(refundRepository.sumSucceededByPaymentIntentId(paymentIntentId)).thenReturn(2500L);
 
         service.consumePaymentLifecycleEvent("""
                 {
@@ -146,6 +151,50 @@ class PaymentProjectionConsumerServiceTest {
         assertThat(modelCaptor.getValue().getRefundedAmountSucceeded()).isEqualTo(2500L);
         assertThat(modelCaptor.getValue().getLastRefundId()).isEqualTo(refundId);
         assertThat(modelCaptor.getValue().getLastRefundStatus()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void consumePaymentLifecycleEvent_refundFailedAfterSuccess_takesItsAmountOutOfTheRefundedTotal() {
+        UUID outboxEventId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+        UUID paymentIntentId = UUID.randomUUID();
+        UUID refundId = UUID.randomUUID();
+        PaymentReadModel existing = new PaymentReadModel();
+        existing.setPaymentIntentId(paymentIntentId);
+        existing.setMerchantId(merchantId);
+        existing.setMode("TEST");
+        existing.setAmount(12_000L);
+        existing.setCurrency("USD");
+        existing.setStatus("SUCCEEDED");
+        existing.setRefundedAmountSucceeded(5_000L);
+        when(processedEventRepository.existsById(outboxEventId)).thenReturn(false);
+        when(readModelRepository.findByPaymentIntentIdAndMerchantId(paymentIntentId, merchantId))
+                .thenReturn(Optional.of(existing));
+        when(refundRepository.sumSucceededByPaymentIntentId(paymentIntentId)).thenReturn(3_000L);
+
+        service.consumePaymentLifecycleEvent("""
+                {
+                  "outboxEventId":"%s",
+                  "merchantId":"%s",
+                  "eventType":"refund.failed",
+                  "resourceId":"%s",
+                  "createdAt":"2026-12-29T00:00:00Z",
+                  "payload":{
+                    "id":"%s",
+                    "paymentIntentId":"%s",
+                    "merchantId":"%s",
+                    "amount":2000,
+                    "currency":"USD",
+                    "status":"FAILED"
+                  }
+                }
+                """.formatted(outboxEventId, merchantId, refundId, refundId, paymentIntentId, merchantId));
+
+        ArgumentCaptor<PaymentReadModel> modelCaptor = ArgumentCaptor.forClass(PaymentReadModel.class);
+        verify(readModelRepository).save(modelCaptor.capture());
+        assertThat(modelCaptor.getValue().getRefundedAmountSucceeded()).isEqualTo(3_000L);
+        assertThat(modelCaptor.getValue().getLastRefundId()).isEqualTo(refundId);
+        assertThat(modelCaptor.getValue().getLastRefundStatus()).isEqualTo("FAILED");
     }
 
     private static final class NoopTransactionManager implements PlatformTransactionManager {

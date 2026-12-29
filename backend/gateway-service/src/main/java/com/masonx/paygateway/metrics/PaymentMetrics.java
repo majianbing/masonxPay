@@ -80,6 +80,17 @@ public class PaymentMetrics {
                 .increment();
     }
 
+    // ── payment.refund.provider_failed ────────────────────────────────────────
+
+    public void recordRefundFailedByProvider(String provider, String previousStatus) {
+        Counter.builder("payment.refund.provider_failed")
+                .description("Number of refunds a provider reported as failed after accepting them")
+                .tag(PROVIDER, nullToUnknown(provider))
+                .tag("previous_status", nullToUnknown(previousStatus))
+                .register(registry)
+                .increment();
+    }
+
     // ── payment.capture.attempted ─────────────────────────────────────────────
 
     public void recordCaptureAttempted(String provider, boolean succeeded) {
