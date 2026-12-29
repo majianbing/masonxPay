@@ -27,7 +27,7 @@ public interface RefundRepository extends JpaRepository<Refund, UUID>, JpaSpecif
 
     /**
      * Provider webhooks carry no merchant, so this lookup is unscoped. The caller must confirm
-     * provider, mode and the provider payment reference before changing any row it returns.
+     * provider and the provider payment reference before changing any row it returns.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM Refund r WHERE r.providerRefundId = :providerRefundId")

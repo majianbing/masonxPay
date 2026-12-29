@@ -26,6 +26,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -157,6 +159,33 @@ class RefundProviderFailureTest {
                 .hasMessageContaining("before the refund's provider reference was stored");
 
         assertThat(sentButNotYetRecorded.getStatus()).isEqualTo(RefundStatus.PENDING);
+        assertThat(outbox).isEmpty();
+    }
+
+    @Test
+    void failureWhoseReferenceWasStoredDuringTheLookup_isRejectedSoItCanBeDeliveredAgain() {
+        Refund storedJustNow = storedRefund(merchantId, intentId, ApiKeyMode.TEST, RefundStatus.SUCCEEDED);
+        PaymentIntent intent = intent(merchantId, intentId, PaymentProvider.STRIPE, PROVIDER_PAYMENT_ID);
+        when(paymentIntents.findByProviderPaymentId(PROVIDER_PAYMENT_ID)).thenReturn(Optional.of(intent));
+        when(refunds.findByProviderRefundIdForUpdate(PROVIDER_REFUND_ID)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.recordProviderRefundFailure(failure()))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertUnchanged(storedJustNow);
+    }
+
+    @Test
+    void failureWhileAnOldRefundNeverGotAReference_isAcknowledgedInsteadOfRedeliveredForDays() {
+        Refund stuck = storedRefund(merchantId, intentId, ApiKeyMode.TEST, RefundStatus.PENDING);
+        stuck.setProviderRefundId(null);
+        ReflectionTestUtils.setField(stuck, "createdAt", Instant.now().minus(Duration.ofHours(2)));
+        PaymentIntent intent = intent(merchantId, intentId, PaymentProvider.STRIPE, PROVIDER_PAYMENT_ID);
+        when(paymentIntents.findByProviderPaymentId(PROVIDER_PAYMENT_ID)).thenReturn(Optional.of(intent));
+
+        assertThat(service.recordProviderRefundFailure(failure())).isFalse();
+
+        assertThat(stuck.getStatus()).isEqualTo(RefundStatus.PENDING);
         assertThat(outbox).isEmpty();
     }
 

@@ -25,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,6 +34,13 @@ import java.util.UUID;
 public class RefundService {
 
     private static final Logger log = LoggerFactory.getLogger(RefundService.class);
+
+    /**
+     * How long a refund without a provider reference can still receive one. It covers the gap
+     * between the provider call and its result being stored, and the default retry schedule.
+     * Past it, an unmatched report is acknowledged so the provider does not redeliver for days.
+     */
+    private static final Duration PROVIDER_REFERENCE_WAIT = Duration.ofHours(1);
 
     private final PaymentIntentRepository paymentIntentRepository;
     private final RefundRepository refundRepository;
@@ -199,8 +207,8 @@ public class RefundService {
 
     /**
      * Moves a PENDING or SUCCEEDED refund to FAILED when the provider reports that the money did
-     * not reach the customer. FAILED is final, so a repeated or late delivery changes nothing and
-     * the refunded amount becomes refundable again only through a new refund request.
+     * not reach the customer. A repeated or late delivery changes nothing, and the refunded amount
+     * becomes refundable again only through a new refund request.
      *
      * The provider's test or live flag is not compared with the refund's mode. The provider refund
      * id and payment reference already identify one refund, and a connector may hold a key of the
@@ -234,6 +242,8 @@ public class RefundService {
             }
             if (refund == null) {
                 if (awaitsProviderReference(failure)) {
+                    log.warn("Provider refund {} reported failed before its reference was stored; asking for redelivery",
+                            failure.providerRefundId());
                     throw new IllegalStateException(
                             "Refund failure report arrived before the refund's provider reference was stored");
                 }
@@ -275,16 +285,20 @@ public class RefundService {
     }
 
     /**
-     * True when the payment is ours and one of its refunds was sent to the provider but has no
-     * provider reference yet. The report could be about that refund.
+     * True when the payment is ours and the report could be about one of its refunds: either a
+     * recent refund that was sent to the provider and has no provider reference yet, or one whose
+     * reference was stored after the lookup above ran.
      */
     private boolean awaitsProviderReference(ProviderRefundFailure failure) {
+        Instant oldestStillWaiting = Instant.now().minus(PROVIDER_REFERENCE_WAIT);
         return paymentIntentRepository.findByProviderPaymentId(failure.providerPaymentId())
                 .filter(intent -> intent.getResolvedProvider() == failure.provider())
                 .map(intent -> refundRepository.findByPaymentIntentId(intent.getId()).stream()
-                        .anyMatch(refund -> refund.getMerchantId().equals(intent.getMerchantId())
-                                && refund.getStatus() == RefundStatus.PENDING
-                                && refund.getProviderRefundId() == null))
+                        .filter(refund -> refund.getMerchantId().equals(intent.getMerchantId()))
+                        .anyMatch(refund -> failure.providerRefundId().equals(refund.getProviderRefundId())
+                                || (refund.getStatus() == RefundStatus.PENDING
+                                && refund.getProviderRefundId() == null
+                                && refund.getCreatedAt().isAfter(oldestStillWaiting))))
                 .orElse(false);
     }
 

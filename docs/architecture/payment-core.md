@@ -43,13 +43,14 @@ A provider can accept a refund and report later that the money did not reach the
 
 - `PENDING` to `SUCCEEDED` or `FAILED`
 - `SUCCEEDED` to `FAILED`, only on a signed provider report
-- `FAILED` is final for provider reports and for the retry worker
+- `FAILED` to `SUCCEEDED`, only when a retry that was already in flight returns a different provider refund id
+- otherwise `FAILED` is final
 
 `RefundService.recordProviderRefundFailure` applies the provider report. It matches the provider refund id, then confirms the provider and the provider payment reference before changing a row. It does not compare the provider's test or live flag with the refund's mode, because those two references already identify one refund. It writes `refund.failed` to the outbox in the same transaction, and fails the transaction if that event cannot be written. A merchant can therefore receive `refund.failed` after `refund.succeeded` for the same refund.
 
 The failed amount becomes refundable again only through a new refund request, which carries a new provider idempotency key. The retry worker never re-sends a `FAILED` refund. If a retry already in flight returns a different provider refund id for a refund that failed meanwhile, the provider created a second refund, and the worker records that success.
 
-A report can arrive before the refund's provider reference is stored. When the payment has a `PENDING` refund without a provider reference, the report is rejected with a non-2xx response so the provider delivers it again. A report that matches nothing else is acknowledged, because the refund may have been made outside MasonXPay.
+A report can arrive before the refund's provider reference is stored. When the payment has a `PENDING` refund without a provider reference that is less than one hour old, the report is rejected with a non-2xx response so the provider delivers it again. Any other unmatched report is acknowledged, because the refund may have been made outside MasonXPay.
 
 Stripe is the only provider wired to this path. Its endpoint must be subscribed to `refund.failed` and `refund.updated`. These events skip the event-id deduplication above. The transition is idempotent on the refund's own state, and a processing error returns a non-2xx response so Stripe delivers the event again.
 
@@ -59,7 +60,8 @@ Known gaps:
 
 - Only events signed with the single platform Stripe webhook secret are accepted. A merchant's own Stripe account is not covered until connectors carry their own webhook secret.
 - A Stripe refund that is `pending` when created is never moved to `SUCCEEDED` by a later `refund.updated`. With refund auto-retry on, the worker can mark it `FAILED` while Stripe still pays the customer.
-- A refund whose provider call timed out has no provider reference, so a failure report for it cannot be matched until a retry stores the reference.
+- A refund whose provider call timed out has no provider reference, so a failure report for it cannot be matched until a retry stores the reference. After one hour without a reference the report is acknowledged and not recorded.
+- The worker's `FAILED` to `SUCCEEDED` transition writes no audit entry.
 
 ## Module Ownership
 
